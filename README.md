@@ -13,6 +13,7 @@ Daniel Gultsch.
 - One-to-one and group chats (MUC), with bookmarks and pinning
 - Server-side history (MAM), paginated on scrollback
 - Replies, with tap-to-jump to the quoted message
+- Markdown in messages, including headings, lists, quotes, code, links, and tables
 - Emoji reactions
 - Read/unread toggle and a local unread marker
 - Typing notifications and delivery receipts

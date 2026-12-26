@@ -88,6 +88,7 @@ import eu.siacs.conversations.ui.widget.ClickableMovementMethod;
 import eu.siacs.conversations.utils.CryptoHelper;
 import eu.siacs.conversations.utils.Emoticons;
 import eu.siacs.conversations.utils.GeoHelper;
+import eu.siacs.conversations.utils.ImStyleParser;
 import eu.siacs.conversations.utils.MessageUtils;
 import eu.siacs.conversations.utils.StylingHelper;
 import eu.siacs.conversations.utils.TimeFrameUtils;
@@ -96,6 +97,14 @@ import eu.siacs.conversations.xmpp.Jid;
 import eu.siacs.conversations.xmpp.mam.MamReference;
 import eu.siacs.conversations.xmpp.manager.MessageArchiveManager;
 import im.conversations.android.xmpp.model.reactions.Restrictions;
+import io.noties.markwon.AbstractMarkwonPlugin;
+import io.noties.markwon.Markwon;
+import io.noties.markwon.MarkwonSpansFactory;
+import io.noties.markwon.core.CoreProps;
+import io.noties.markwon.core.SoftBreakAddsNewLinePlugin;
+import io.noties.markwon.ext.strikethrough.StrikethroughPlugin;
+import io.noties.markwon.ext.tables.TablePlugin;
+import io.noties.markwon.ext.tasklist.TaskListPlugin;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -104,6 +113,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.commonmark.node.Link;
 
 public class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.MessageItemViewHolder> {
 
@@ -116,6 +126,7 @@ public class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.MessageI
     private final XmppActivity activity;
     private List<Message> messages;
     private final AudioPlayer audioPlayer;
+    private final Markwon markwon;
     private List<String> highlightedTerm = null;
     private final DisplayMetrics metrics;
     private OnContactPictureClicked mOnContactPictureClickedListener;
@@ -145,6 +156,26 @@ public class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.MessageI
         this.messages = new ArrayList<>(messages);
         this.mForceNames = forceNames;
         this.metrics = activity.getResources().getDisplayMetrics();
+        this.markwon =
+                Markwon.builder(activity)
+                        .usePlugin(SoftBreakAddsNewLinePlugin.create())
+                        .usePlugin(StrikethroughPlugin.create())
+                        .usePlugin(TablePlugin.create(activity))
+                        .usePlugin(TaskListPlugin.create(activity))
+                        .usePlugin(
+                                new AbstractMarkwonPlugin() {
+                                    @Override
+                                    public void configureSpansFactory(
+                                            final MarkwonSpansFactory.Builder builder) {
+                                        builder.setFactory(
+                                                Link.class,
+                                                (configuration, props) ->
+                                                        FixedURLSpan.create(
+                                                                CoreProps.LINK_DESTINATION
+                                                                        .require(props)));
+                                    }
+                                })
+                        .build();
         this.audioPlayer = new AudioPlayer(this);
         updatePreferences();
     }
@@ -555,13 +586,14 @@ public class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.MessageI
         final String nick = UIHelper.getMessageDisplayName(message);
         final boolean hasMeCommand = message.hasMeCommand();
         final var trimmedBody = rawBody.trim();
-        final SpannableStringBuilder body;
+        final String displayBody;
         if (trimmedBody.length() > Config.MAX_DISPLAY_MESSAGE_CHARS) {
-            body = new SpannableStringBuilder(trimmedBody, 0, Config.MAX_DISPLAY_MESSAGE_CHARS);
-            body.append("…");
+            displayBody = trimmedBody.substring(0, Config.MAX_DISPLAY_MESSAGE_CHARS) + "…";
         } else {
-            body = new SpannableStringBuilder(trimmedBody);
+            displayBody = trimmedBody;
         }
+        final SpannableStringBuilder body =
+                new SpannableStringBuilder(markwon.toMarkdown(normalizeLegacyStyles(displayBody)));
         if (hasMeCommand) {
             body.replace(0, Message.ME_COMMAND.length(), String.format("%s ", nick));
         }
@@ -643,15 +675,38 @@ public class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.MessageI
             }
         }
 
-        StylingHelper.format(body, viewHolder.messageBody().getCurrentTextColor());
         Linkify.addLinks(body);
         FixedURLSpan.fix(body);
         if (highlightedTerm != null) {
             StylingHelper.highlight(viewHolder.messageBody(), body, highlightedTerm);
         }
         viewHolder.messageBody().setAutoLinkMask(0);
-        viewHolder.messageBody().setText(body);
+        markwon.setParsedMarkdown(viewHolder.messageBody(), body);
         viewHolder.messageBody().setMovementMethod(ClickableMovementMethod.getInstance());
+    }
+
+    /**
+     * Convert the app's existing XEP-0393 single-star and single-tilde styles to their Markdown
+     * equivalents before parsing. This keeps old messages looking the same while letting Markwon
+     * handle the full document structure.
+     */
+    private static String normalizeLegacyStyles(final String markdown) {
+        final boolean[] duplicateDelimiter = new boolean[markdown.length()];
+        for (final ImStyleParser.Style style : ImStyleParser.parse(markdown)) {
+            if ("*".equals(style.getKeyword()) || "~".equals(style.getKeyword())) {
+                duplicateDelimiter[style.getStart()] = true;
+                duplicateDelimiter[style.getEnd()] = true;
+            }
+        }
+        final StringBuilder normalized = new StringBuilder(markdown.length() + 8);
+        for (int i = 0; i < markdown.length(); i++) {
+            final char c = markdown.charAt(i);
+            normalized.append(c);
+            if (duplicateDelimiter[i]) {
+                normalized.append(c);
+            }
+        }
+        return normalized.toString();
     }
 
     private void displayDownloadableMessage(
@@ -1483,7 +1538,8 @@ public class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.MessageI
                     ColorStateList.valueOf(senderColor));
             viewHolder.replyPreviewSender().setText(getReplySender(message, quoted));
             viewHolder.replyPreviewSender().setTextColor(senderColor);
-            viewHolder.replyPreviewBody().setText(previewText);
+            viewHolder.replyPreviewBody()
+                    .setText(markwon.toMarkdown(normalizeLegacyStyles(previewText.toString())));
             viewHolder.replyPreview().setClickable(true);
             viewHolder.replyPreview().setOnClickListener(
                     v -> {
