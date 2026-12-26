@@ -47,10 +47,10 @@ public interface Conversational {
     String getUuid();
 
     /**
-     * Whether media received in this conversation is indexed by the system media scanner, and so
-     * shows up in the device gallery. Callers reach a conversation through this interface (via
-     * {@link Message#getConversation()}), so the setting has to be answerable here and not only
-     * on {@link Conversation}.
+     * Whether media in this conversation is stored where the system media scanner can index it and
+     * show it in the device gallery. Callers reach a conversation through this interface (via
+     * {@link Message#getConversation()}), so the setting has to be answerable here and not only on
+     * {@link Conversation}.
      */
     boolean isMediaGalleryVisible();
 }

@@ -218,7 +218,7 @@ public class PgpDecryptionService {
                                 final File fixedFile =
                                         mXmppConnectionService
                                                 .getFileBackend()
-                                                .getStorageLocation(filename, mime);
+                                                .getStorageLocation(message, filename, mime);
                                 if (fixedFile.getParentFile().mkdirs()) {
                                     Log.d(
                                             Config.LOGTAG,

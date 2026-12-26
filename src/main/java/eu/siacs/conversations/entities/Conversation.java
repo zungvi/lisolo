@@ -499,6 +499,17 @@ public class Conversation extends AbstractEntity
         }
     }
 
+    public void updateMessageFilePath(final String uuid, final String path) {
+        synchronized (this.messages) {
+            for (final Message message : this.messages) {
+                if (uuid.equals(message.getUuid())) {
+                    message.setRelativeFilePath(path);
+                    return;
+                }
+            }
+        }
+    }
+
     @Override
     public boolean isBlocked() {
         return getContact().isBlocked();

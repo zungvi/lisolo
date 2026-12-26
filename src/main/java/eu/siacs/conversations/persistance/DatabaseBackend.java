@@ -1605,6 +1605,19 @@ public class DatabaseBackend extends SQLiteOpenHelper {
         return filesPaths;
     }
 
+    public boolean updateMessageFilePath(final String uuid, final String path) {
+        final ContentValues values = new ContentValues();
+        values.put(Message.RELATIVE_FILE_PATH, path);
+        final int rows =
+                this.getWritableDatabase()
+                        .update(
+                                Message.TABLENAME,
+                                values,
+                                Message.UUID + "=?",
+                                new String[] {uuid});
+        return rows == 1;
+    }
+
     public Message getMessageWithServerMsgId(
             final Conversation conversation, final String messageId) {
         final var db = this.getReadableDatabase();

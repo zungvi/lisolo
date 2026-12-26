@@ -10,7 +10,7 @@ The app lock adds a gate before someone can reopen Lisolo on a phone that was le
 
 ## What it does not protect
 
-The app lock is an interface gate. It does **not** encrypt Lisolo's SQLite database, message content, encryption keys, or media files. The database is in Android's app-private storage, but this build stores attachments in shared external storage. A rooted or compromised device, access to those external files, privileged access to the app's files, or access while Lisolo is unlocked is outside the protection provided by this feature. Notification content shown on the device lock screen is controlled separately by Android's notification settings.
+The app lock is an interface gate. It does **not** encrypt Lisolo's SQLite database, message content, encryption keys, or media files. The database is in Android's app-private storage. Attachments normally use shared external storage; images and videos in conversations hidden from the device gallery are kept in app-private storage instead. App-private storage is still readable with privileged access to the app's files, and shared external files are accessible outside the app. Access while Lisolo is unlocked is also outside the protection provided by this feature. Notification content shown on the device lock screen is controlled separately by Android's notification settings.
 
 The app lock does not erase messages, remove server archives, or prevent recipients from keeping copies. It also does not turn off backups.
 

@@ -517,12 +517,65 @@ public class FileBackend {
                                             0);
                             for (final var path : paths) {
                                 final File file = getFileForPath(path.path);
-                                if (!file.isFile() || !isGalleryMedia(file)) {
+                                if (!isGalleryMedia(file)) {
                                     continue;
                                 }
+                                final String mime =
+                                        MimeUtils.guessMimeTypeFromExtension(
+                                                MimeUtils.extractRelevantExtension(
+                                                        file.getName()));
+                                final File destination =
+                                        visible
+                                                ? getStorageLocation(file.getName(), mime)
+                                                : getPrivateStorageLocation(file.getName(), mime);
+                                if (file.equals(destination)) {
+                                    if (visible) {
+                                        updateMediaScanner(file);
+                                    }
+                                    continue;
+                                }
+                                if (!file.isFile()) {
+                                    if (destination.isFile()
+                                            && mXmppConnectionService.databaseBackend
+                                                    .updateMessageFilePath(
+                                                            path.uuid.toString(),
+                                                            destination.getAbsolutePath())) {
+                                        conversation.updateMessageFilePath(
+                                                path.uuid.toString(),
+                                                destination.getAbsolutePath());
+                                        if (visible) {
+                                            updateMediaScanner(destination);
+                                        }
+                                    }
+                                    continue;
+                                }
+                                if (!copyFile(file, destination)) {
+                                    Log.w(
+                                            Config.LOGTAG,
+                                            "could not move conversation media to "
+                                                    + destination.getAbsolutePath());
+                                    continue;
+                                }
+                                if (!mXmppConnectionService.databaseBackend.updateMessageFilePath(
+                                        path.uuid.toString(), destination.getAbsolutePath())) {
+                                    Log.w(
+                                            Config.LOGTAG,
+                                            "could not update conversation media path for "
+                                                    + path.uuid);
+                                    continue;
+                                }
+                                conversation.updateMessageFilePath(
+                                        path.uuid.toString(), destination.getAbsolutePath());
                                 if (visible) {
-                                    updateMediaScanner(file);
-                                } else {
+                                    updateMediaScanner(destination);
+                                }
+                                if (file.delete()) {
+                                    if (!visible) {
+                                        removeFromMediaStore(file);
+                                    }
+                                } else if (!visible) {
+                                    // The copy and database update succeeded, so removing this
+                                    // MediaStore row cannot remove the chat's only copy.
                                     removeFromMediaStore(file);
                                 }
                             }
@@ -549,6 +602,44 @@ public class FileBackend {
         } catch (final RuntimeException e) {
             Log.d(Config.LOGTAG, "could not hide conversation media from gallery", e);
         }
+    }
+
+    private File getPrivateStorageLocation(final String filename, final String mime) {
+        final String type = mime != null && mime.startsWith("video/") ? "Videos" : "Images";
+        return new File(
+                new File(mXmppConnectionService.getFilesDir(), "Media"),
+                String.format("%s/%s", type, filename));
+    }
+
+    private boolean copyFile(final File source, final File destination) {
+        final File parentDirectory = destination.getParentFile();
+        if (parentDirectory == null
+                || (!parentDirectory.isDirectory() && !parentDirectory.mkdirs())) {
+            return false;
+        }
+        final File temporary =
+                new File(
+                        destination.getAbsolutePath()
+                                + ".tmp-"
+                                + Thread.currentThread().getId());
+        try (final InputStream input = new FileInputStream(source);
+                final OutputStream output = new FileOutputStream(temporary)) {
+            ByteStreams.copy(input, output);
+            output.flush();
+        } catch (final IOException e) {
+            cleanup(temporary);
+            Log.w(Config.LOGTAG, "could not copy conversation media", e);
+            return false;
+        }
+        if (destination.exists() && !destination.delete()) {
+            cleanup(temporary);
+            return false;
+        }
+        if (!temporary.renameTo(destination)) {
+            cleanup(temporary);
+            return false;
+        }
+        return true;
     }
 
     public boolean deleteFile(Message message) {
@@ -956,6 +1047,16 @@ public class FileBackend {
         return new File(appDirectory, filename);
     }
 
+    public File getStorageLocation(
+            final Message message, final String filename, final String mime) {
+        if (mime != null
+                && (mime.startsWith("image/") || mime.startsWith("video/"))
+                && !message.getConversation().isMediaGalleryVisible()) {
+            return getPrivateStorageLocation(filename, mime);
+        }
+        return getStorageLocation(filename, mime);
+    }
+
     public static boolean inConversationsDirectory(final Context context, String path) {
         final File fileDirectory = new File(path).getParentFile();
         for (final String type : STORAGE_TYPES) {
@@ -972,7 +1073,7 @@ public class FileBackend {
 
     public void setupRelativeFilePath(
             final Message message, final String filename, final String mime) {
-        final File file = getStorageLocation(filename, mime);
+        final File file = getStorageLocation(message, filename, mime);
         message.setRelativeFilePath(file.getAbsolutePath());
     }
 
