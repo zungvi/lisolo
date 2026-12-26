@@ -260,6 +260,17 @@
 
                 </androidx.recyclerview.widget.RecyclerView>
 
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/mention_suggestions"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:clipToPadding="false"
+                    android:contentDescription="@string/mention_suggestions_label"
+                    android:paddingVertical="4dp"
+                    android:visibility="gone"
+                    tools:listitem="@layout/item_mention_suggestion"
+                    tools:visibility="visible" />
+
                 <eu.siacs.conversations.ui.widget.EditMessage
                     android:id="@+id/textinput"
                     android:layout_width="match_parent"

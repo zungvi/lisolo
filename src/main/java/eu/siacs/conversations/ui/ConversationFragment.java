@@ -30,6 +30,7 @@ import android.preference.PreferenceManager;
 import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.Log;
 import android.view.ContextMenu;
 import android.view.ContextMenu.ContextMenuInfo;
@@ -105,6 +106,7 @@ import eu.siacs.conversations.services.CallIntegrationConnectionService;
 import eu.siacs.conversations.services.QuickConversationsService;
 import eu.siacs.conversations.services.XmppConnectionService;
 import eu.siacs.conversations.ui.adapter.MediaPreviewAdapter;
+import eu.siacs.conversations.ui.adapter.MentionSuggestionAdapter;
 import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -167,6 +169,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -231,6 +234,7 @@ public class ConversationFragment extends XmppFragment
     private final PendingItem<String> pendingLastMessageUuid = new PendingItem<>();
     private final PendingItem<Message> pendingMessage = new PendingItem<>();
     private final MediaPreviewAdapter mediaPreviewAdapter = new MediaPreviewAdapter(this);
+    private MentionSuggestionAdapter mentionSuggestionAdapter;
     public Uri mPendingEditorContent = null;
     protected MessageAdapter messageListAdapter;
     private LinearLayoutManager messagesLayoutManager;
@@ -563,6 +567,9 @@ public class ConversationFragment extends XmppFragment
     private final OnEditorActionListener mEditorActionListener =
             (v, actionId, event) -> {
                 if (actionId == EditorInfo.IME_ACTION_SEND) {
+                    if (completeFirstMentionSuggestion()) {
+                        return true;
+                    }
                     InputMethodManager imm =
                             (InputMethodManager)
                                     requireContext().getSystemService(Context.INPUT_METHOD_SERVICE);
@@ -826,6 +833,7 @@ public class ConversationFragment extends XmppFragment
     private String incomplete;
     private int lastCompletionCursor;
     private boolean firstWord = false;
+    private List<String> tabCompletions = Collections.emptyList();
     private Message mPendingDownloadableMessage;
 
     private static ConversationFragment findConversationFragment(AppCompatActivity activity) {
@@ -1512,6 +1520,26 @@ public class ConversationFragment extends XmppFragment
 
         binding.textinput.addTextChangedListener(
                 new StylingHelper.MessageEditorStyler(binding.textinput));
+        binding.textinput.addTextChangedListener(
+                new TextWatcher() {
+                    @Override
+                    public void beforeTextChanged(
+                            CharSequence s, int start, int count, int after) {}
+
+                    @Override
+                    public void onTextChanged(
+                            CharSequence s, int start, int before, int count) {}
+
+                    @Override
+                    public void afterTextChanged(Editable editable) {
+                        updateMentionSuggestions();
+                    }
+                });
+
+        binding.mentionSuggestions.setLayoutManager(new LinearLayoutManager(requireContext()));
+        binding.mentionSuggestions.setNestedScrollingEnabled(false);
+        mentionSuggestionAdapter = new MentionSuggestionAdapter(this::insertMention);
+        binding.mentionSuggestions.setAdapter(mentionSuggestionAdapter);
 
         binding.textinput.setOnEditorActionListener(mEditorActionListener);
         binding.textinput.setRichContentListener(new String[] {"image/*"}, mEditorContentListener);
@@ -1560,6 +1588,10 @@ public class ConversationFragment extends XmppFragment
         Log.d(Config.LOGTAG, "ConversationFragment.onDestroyView()");
         messageListAdapter.setOnContactPictureClicked(null);
         messageListAdapter.setOnContactPictureLongClicked(null);
+        if (binding != null) {
+            binding.mentionSuggestions.setAdapter(null);
+        }
+        mentionSuggestionAdapter = null;
     }
 
     private void quoteText(String text) {
@@ -3440,6 +3472,7 @@ public class ConversationFragment extends XmppFragment
             this.binding.textinput.setText(MessageUtils.EMPTY_STRING);
         }
         this.binding.textinput.setKeyboardListener(this);
+        updateMentionSuggestions();
         if (messageListAdapter.updatePreferences()) {
             ++this.messageRenderGeneration;
         }
@@ -4866,6 +4899,9 @@ public class ConversationFragment extends XmppFragment
 
     @Override
     public boolean onEnterPressed(final boolean isCtrlPressed) {
+        if (completeFirstMentionSuggestion()) {
+            return true;
+        }
         if (isCtrlPressed || enterIsSend()) {
             sendMessage();
             return true;
@@ -4935,35 +4971,202 @@ public class ConversationFragment extends XmppFragment
         }
     }
 
+    private void updateMentionSuggestions() {
+        if (binding == null || mentionSuggestionAdapter == null) {
+            return;
+        }
+        final MentionQuery query = getMentionQuery();
+        if (conversation == null
+                || conversation.getMode() != Conversation.MODE_MULTI
+                || !binding.textinput.isEnabled()
+                || query == null) {
+            hideMentionSuggestions();
+            return;
+        }
+
+        final String needle = query.query().toLowerCase(Locale.ROOT);
+        final List<MucOptions.User> matches = new ArrayList<>();
+        for (MucOptions.User user : conversation.getMucOptions().getOnlineUsers()) {
+            if (user.resource() != null && mentionMatchRank(user, needle) < Integer.MAX_VALUE) {
+                matches.add(user);
+            }
+        }
+        matches.sort(
+                Comparator.comparingInt((MucOptions.User user) -> mentionMatchRank(user, needle))
+                        .thenComparing(MucOptions.User::resource, String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(
+                                MucOptions.User::getDisplayName,
+                                String.CASE_INSENSITIVE_ORDER));
+        if (matches.size() > 4) {
+            matches.subList(4, matches.size()).clear();
+        }
+        mentionSuggestionAdapter.submitList(matches);
+        binding.mentionSuggestions.setVisibility(matches.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void hideMentionSuggestions() {
+        if (binding == null || mentionSuggestionAdapter == null) {
+            return;
+        }
+        mentionSuggestionAdapter.submitList(Collections.emptyList());
+        binding.mentionSuggestions.setVisibility(View.GONE);
+    }
+
+    private boolean completeFirstMentionSuggestion() {
+        if (binding == null
+                || binding.mentionSuggestions.getVisibility() != View.VISIBLE
+                || mentionSuggestionAdapter == null) {
+            return false;
+        }
+        final MucOptions.User user = mentionSuggestionAdapter.getFirstUser();
+        return user != null && insertMention(user);
+    }
+
+    private boolean insertMention(final MucOptions.User user) {
+        if (binding == null || user.resource() == null) {
+            return false;
+        }
+        final MentionQuery query = getMentionQuery();
+        if (query == null) {
+            hideMentionSuggestions();
+            return false;
+        }
+        final Editable editable = binding.textinput.getText();
+        final String text = editable.toString();
+        String replacement = "@" + user.resource();
+        if (query.cursor() == text.length()) {
+            replacement += " ";
+        }
+        editable.replace(query.start(), query.cursor(), replacement);
+        binding.textinput.setSelection(query.start() + replacement.length());
+        binding.textinput.requestFocus();
+        updateMentionSuggestions();
+        return true;
+    }
+
+    @Nullable
+    private MentionQuery getMentionQuery() {
+        if (binding == null) {
+            return null;
+        }
+        final Editable editable = binding.textinput.getText();
+        final int cursor = binding.textinput.getSelectionEnd();
+        if (editable == null
+                || cursor < 0
+                || cursor > editable.length()
+                || cursor != binding.textinput.getSelectionStart()) {
+            return null;
+        }
+        final String text = editable.toString();
+        final int start = text.lastIndexOf('@', cursor - 1);
+        if (start < 0) {
+            return null;
+        }
+        if (start > 0) {
+            final char previous = text.charAt(start - 1);
+            if (Character.isLetterOrDigit(previous) || previous == '_') {
+                return null;
+            }
+        }
+        final String query = text.substring(start + 1, cursor);
+        if (query.indexOf('@') >= 0 || containsWhitespace(query)) {
+            return null;
+        }
+        if (cursor < text.length()) {
+            final char next = text.charAt(cursor);
+            if (!Character.isWhitespace(next) && !isPunctuation(next)) {
+                return null;
+            }
+        }
+        return new MentionQuery(start, cursor, query);
+    }
+
+    private static boolean containsWhitespace(final String value) {
+        for (int i = 0; i < value.length(); i++) {
+            if (Character.isWhitespace(value.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isPunctuation(final char character) {
+        return switch (Character.getType(character)) {
+            case Character.CONNECTOR_PUNCTUATION,
+                    Character.DASH_PUNCTUATION,
+                    Character.START_PUNCTUATION,
+                    Character.END_PUNCTUATION,
+                    Character.INITIAL_QUOTE_PUNCTUATION,
+                    Character.FINAL_QUOTE_PUNCTUATION,
+                    Character.OTHER_PUNCTUATION -> true;
+            default -> false;
+        };
+    }
+
+    private static int mentionMatchRank(final MucOptions.User user, final String query) {
+        if (query.isEmpty()) {
+            return 0;
+        }
+        final String nickname = user.resource().toLowerCase(Locale.ROOT);
+        final String displayName = user.getDisplayName().toLowerCase(Locale.ROOT);
+        if (nickname.startsWith(query)) {
+            return 0;
+        }
+        if (displayName.startsWith(query)) {
+            return 1;
+        }
+        if (displayName.contains(query)) {
+            return 2;
+        }
+        return Integer.MAX_VALUE;
+    }
+
+    private record MentionQuery(int start, int cursor, String query) {}
+
     @Override
     public boolean onTabPressed(boolean repeated) {
         if (conversation == null || conversation.getMode() == Conversation.MODE_SINGLE) {
             return false;
         }
-        if (repeated) {
-            completionIndex++;
-        } else {
+        if (!repeated) {
             lastCompletionLength = 0;
             completionIndex = 0;
             final String content = this.binding.textinput.getText().toString();
             lastCompletionCursor = this.binding.textinput.getSelectionEnd();
-            int start =
-                    lastCompletionCursor > 0
-                            ? content.lastIndexOf(" ", lastCompletionCursor - 1) + 1
-                            : 0;
-            firstWord = start == 0;
-            incomplete = content.substring(start, lastCompletionCursor);
-        }
-        List<String> completions = new ArrayList<>();
-        for (MucOptions.User user : conversation.getMucOptions().getUsers()) {
-            String name = user.resource();
-            if (name != null && name.startsWith(incomplete)) {
-                completions.add(name + (firstWord ? ": " : " "));
+            tabCompletions = new ArrayList<>();
+            final MentionQuery mentionQuery = getMentionQuery();
+            if (mentionQuery != null) {
+                incomplete = content.substring(mentionQuery.start(), lastCompletionCursor);
+                firstWord = false;
+                for (MucOptions.User user : conversation.getMucOptions().getOnlineUsers()) {
+                    final String nickname = user.resource();
+                    if (nickname != null && ("@" + nickname).startsWith(incomplete)) {
+                        tabCompletions.add(
+                                "@"
+                                        + nickname
+                                        + (lastCompletionCursor == content.length() ? " " : ""));
+                    }
+                }
+            } else {
+                int start =
+                        lastCompletionCursor > 0
+                                ? content.lastIndexOf(" ", lastCompletionCursor - 1) + 1
+                                : 0;
+                firstWord = start == 0;
+                incomplete = content.substring(start, lastCompletionCursor);
+                for (MucOptions.User user : conversation.getMucOptions().getOnlineUsers()) {
+                    final String nickname = user.resource();
+                    if (nickname != null && nickname.startsWith(incomplete)) {
+                        tabCompletions.add(nickname + (firstWord ? ": " : " "));
+                    }
+                }
             }
+            Collections.sort(tabCompletions, String.CASE_INSENSITIVE_ORDER);
+        } else {
+            completionIndex++;
         }
-        Collections.sort(completions);
-        if (completions.size() > completionIndex) {
-            String completion = completions.get(completionIndex).substring(incomplete.length());
+        if (tabCompletions.size() > completionIndex) {
+            String completion = tabCompletions.get(completionIndex).substring(incomplete.length());
             this.binding
                     .textinput
                     .getEditableText()

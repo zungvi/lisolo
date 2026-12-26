@@ -1175,4 +1175,6 @@
     <string name="pref_use_relays">Tojours utiliser les relais</string>
     <string name="pref_use_relays_summary">Relaye toutes les connections P2P (appels et transferts de fichiers) via votre serveur pour éviter de révéler votre adresse IP.</string>
     <string name="mobile_ticket">Ticket mobile</string>
+    <string name="mention_suggestions_label">Suggestions de membres du groupe</string>
+    <string name="mention_suggestion_accessibility">Mentionner @%1$s, %2$s</string>
 </resources>

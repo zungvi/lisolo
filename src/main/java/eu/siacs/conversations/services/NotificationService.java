@@ -140,7 +140,10 @@ public class NotificationService {
     }
 
     public static Pattern generateNickHighlightPattern(final String nick) {
-        return Pattern.compile("(?<=(^|\\s))" + Pattern.quote(nick) + "(?=\\s|$|\\p{Punct})");
+        return Pattern.compile(
+                "(?<=(^|\\s|\\p{Punct}))@?"
+                        + Pattern.quote(nick)
+                        + "(?=\\s|$|\\p{Punct})");
     }
 
     private static boolean isImageMessage(Message message) {
